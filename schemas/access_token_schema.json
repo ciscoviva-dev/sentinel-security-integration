@@ -1,0 +1,17 @@
+{
+    "properties": {
+        "access_token": {
+            "type": "string"
+        },
+        "expires_in": {
+            "type": "integer"
+        },
+        "ext_expires_in": {
+            "type": "integer"
+        },
+        "token_type": {
+            "type": "string"
+        }
+    },
+    "type": "object"
+}

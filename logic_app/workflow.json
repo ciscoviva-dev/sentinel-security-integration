@@ -1,0 +1,111 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "triggers": {
+    "When_Microsoft_Sentinel_incident_creation_rule_was_triggered": {
+      "type": "ApiConnectionWebhook",
+      "inputs": {
+        "host": {
+          "connection": {
+            "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+          }
+        },
+        "path": "/incident-creation"
+      }
+    }
+  },
+  "actions": {
+    "For_each_Entity": {
+      "type": "Foreach",
+      "foreach": "@triggerBody()?['object']?['properties']?['relatedEntities']",
+      "actions": {
+        "Parse_Entity_Body": {
+          "type": "ParseJson",
+          "inputs": {
+            "content": "@items('For_each_Entity')",
+            "schema": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "kind": { "type": "string" },
+                "name": { "type": "string" },
+                "type": { "type": "string" },
+                "properties": {
+                  "type": "object",
+                  "properties": {
+                    "aadUserId": { "type": "string" },
+                    "friendlyName": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "Condition_Is_Account_Entity": {
+          "type": "If",
+          "expression": {
+            "and": [
+              {
+                "equals": [
+                  "@body('Parse_Entity_Body')?['kind']",
+                  "Account"
+                ]
+              }
+            ]
+          },
+          "actions": {
+            "Get_MS_Graph_Access_Token": {
+              "type": "Http",
+              "inputs": {
+                "method": "POST",
+                "uri": "https://login.microsoftonline.com/@{parameters('tenantId')}/oauth2/v2.0/token",
+                "headers": {
+                  "Content-Type": "application/x-www-form-urlencoded"
+                },
+                "body": "grant_type=client_credentials&client_id=@{parameters('clientId')}&client_secret=@{parameters('clientSecret')}&scope=https://graph.microsoft.com/.default"
+              }
+            },
+            "Parse_Access_Token": {
+              "type": "ParseJson",
+              "runAfter": {
+                "Get_MS_Graph_Access_Token": ["Succeeded"]
+              },
+              "inputs": {
+                "content": "@body('Get_MS_Graph_Access_Token')",
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "access_token": { "type": "string" },
+                    "expires_in": { "type": "integer" },
+                    "ext_expires_in": { "type": "integer" },
+                    "token_type": { "type": "string" }
+                  }
+                }
+              }
+            },
+            "Disable_Risky_User_Account": {
+              "type": "Http",
+              "runAfter": {
+                "Parse_Access_Token": ["Succeeded"]
+              },
+              "inputs": {
+                "method": "PATCH",
+                "uri": "https://graph.microsoft.com/v1.0/users/@{body('Parse_Entity_Body')?['properties']?['aadUserId']}",
+                "headers": {
+                  "Content-Type": "application/json",
+                  "Authorization": "@{body('Parse_Access_Token')?['token_type']} @{body('Parse_Access_Token')?['access_token']}"
+                },
+                "body": {
+                  "accountEnabled": false
+                }
+              }
+            }
+          },
+          "runAfter": {
+            "Parse_Entity_Body": ["Succeeded"]
+          }
+        }
+      }
+    }
+  }
+}

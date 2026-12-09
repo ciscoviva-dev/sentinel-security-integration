@@ -1,0 +1,28 @@
+{
+    "properties": {
+        "id": {
+            "type": "string"
+        },
+        "kind": {
+            "type": "string"
+        },
+        "name": {
+            "type": "string"
+        },
+        "properties": {
+            "properties": {
+                "aadUserId": {
+                    "type": "string"
+                },
+                "friendlyName": {
+                    "type": "string"
+                }
+            },
+            "type": "object"
+        },
+        "type": {
+            "type": "string"
+        }
+    },
+    "type": "object"
+}

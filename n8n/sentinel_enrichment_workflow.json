@@ -1,0 +1,64 @@
+{
+  "name": "Sentinel + Tenable + KnowBe4 -> SQL Warehouse Sync",
+  "nodes": [
+    {
+      "name": "Schedule Every 4 Hours",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [180, 260],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "hours", "hoursInterval": 4 }]
+        }
+      }
+    },
+    {
+      "name": "Query Sentinel Log Analytics API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 180],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.loganalytics.io/v1/workspaces/{{$env.SENTINEL_WORKSPACE_ID}}/query",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{\"query\":\"SecurityIncident | where LastModifiedTime > ago(6h) | summarize arg_max(LastModifiedTime, *) by IncidentNumber\"}"
+      }
+    },
+    {
+      "name": "Fetch Tenable Vulnerabilities",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 340],
+      "parameters": {
+        "method": "GET",
+        "url": "https://cloud.tenable.com/workbenches/vulnerabilities?date_range=7"
+      }
+    },
+    {
+      "name": "Merge & Normalise Entities",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 260],
+      "parameters": {
+        "jsCode": "// Reconcile Sentinel incidents with Tenable asset CVEs before SQL MERGE\nreturn items;"
+      }
+    }
+  ],
+  "connections": {
+    "Schedule Every 4 Hours": {
+      "main": [
+        [
+          { "node": "Query Sentinel Log Analytics API", "type": "main", "index": 0 },
+          { "node": "Fetch Tenable Vulnerabilities", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Query Sentinel Log Analytics API": {
+      "main": [[{ "node": "Merge & Normalise Entities", "type": "main", "index": 0 }]]
+    },
+    "Fetch Tenable Vulnerabilities": {
+      "main": [[{ "node": "Merge & Normalise Entities", "type": "main", "index": 0 }]]
+    }
+  }
+}
