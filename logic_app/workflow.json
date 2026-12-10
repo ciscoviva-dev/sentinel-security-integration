@@ -54,50 +54,28 @@
             ]
           },
           "actions": {
-            "Get_MS_Graph_Access_Token": {
+            "Disable_Risky_User_Account_With_Managed_Identity": {
               "type": "Http",
-              "inputs": {
-                "method": "POST",
-                "uri": "https://login.microsoftonline.com/@{parameters('tenantId')}/oauth2/v2.0/token",
-                "headers": {
-                  "Content-Type": "application/x-www-form-urlencoded"
-                },
-                "body": "grant_type=client_credentials&client_id=@{parameters('clientId')}&client_secret=@{parameters('clientSecret')}&scope=https://graph.microsoft.com/.default"
-              }
-            },
-            "Parse_Access_Token": {
-              "type": "ParseJson",
-              "runAfter": {
-                "Get_MS_Graph_Access_Token": ["Succeeded"]
-              },
-              "inputs": {
-                "content": "@body('Get_MS_Graph_Access_Token')",
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "access_token": { "type": "string" },
-                    "expires_in": { "type": "integer" },
-                    "ext_expires_in": { "type": "integer" },
-                    "token_type": { "type": "string" }
-                  }
-                }
-              }
-            },
-            "Disable_Risky_User_Account": {
-              "type": "Http",
-              "runAfter": {
-                "Parse_Access_Token": ["Succeeded"]
-              },
               "inputs": {
                 "method": "PATCH",
                 "uri": "https://graph.microsoft.com/v1.0/users/@{body('Parse_Entity_Body')?['properties']?['aadUserId']}",
+                "authentication": {
+                  "type": "ManagedServiceIdentity",
+                  "audience": "https://graph.microsoft.com"
+                },
                 "headers": {
-                  "Content-Type": "application/json",
-                  "Authorization": "@{body('Parse_Access_Token')?['token_type']} @{body('Parse_Access_Token')?['access_token']}"
+                  "Content-Type": "application/json"
                 },
                 "body": {
                   "accountEnabled": false
                 }
+              },
+              "retryPolicy": {
+                "type": "exponential",
+                "count": 3,
+                "interval": "PT15S",
+                "minimumInterval": "PT5S",
+                "maximumInterval": "PT1M"
               }
             }
           },

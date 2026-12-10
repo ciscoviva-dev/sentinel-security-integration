@@ -1,13 +1,19 @@
 import csv
+import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from etl import simulate_enrichment, transform_and_load, validate_course_entity_schema
+from etl import (
+    PLACEHOLDER_DEVICE_ID,
+    simulate_enrichment,
+    transform_and_load,
+    validate_sentinel_entity_schema,
+)
 
 
-def test_validate_course_entity_schema_accepts_valid_entity():
+def test_validate_sentinel_entity_schema_accepts_valid_entity():
     valid = {
         "id": "/subscriptions/demo/entities/123",
         "kind": "Account",
@@ -15,10 +21,10 @@ def test_validate_course_entity_schema_accepts_valid_entity():
         "properties": {"aadUserId": "aad-obj-123", "friendlyName": "entra-user-123"},
         "type": "Microsoft.SecurityInsights/Entities",
     }
-    assert validate_course_entity_schema(valid) is True
+    assert validate_sentinel_entity_schema(valid) is True
 
 
-def test_validate_course_entity_schema_rejects_missing_aad_user_id():
+def test_validate_sentinel_entity_schema_rejects_missing_aad_user_id():
     invalid = {
         "id": "123",
         "kind": "Account",
@@ -26,19 +32,21 @@ def test_validate_course_entity_schema_rejects_missing_aad_user_id():
         "properties": {"friendlyName": "entra-user-123"},
         "type": "Microsoft.SecurityInsights/Entities",
     }
-    assert validate_course_entity_schema(invalid) is False
+    assert validate_sentinel_entity_schema(invalid) is False
 
 
-def test_simulate_enrichment_is_deterministic_and_labelled():
-    e1 = simulate_enrichment("acct-42", "dev-9")
-    e2 = simulate_enrichment("acct-42", "dev-9")
-    assert e1 == e2
-    assert e1["simulated"] is True
-    assert "criticalCves" in e1["tenable"]
-    assert "phishPronePct" in e1["knowbe4"]
+def test_simulate_enrichment_excludes_placeholder_device_id():
+    unmapped = simulate_enrichment("acct-42", PLACEHOLDER_DEVICE_ID)
+    assert unmapped["tenable"]["deviceLinked"] is False
+    assert unmapped["tenable"]["criticalCves"] is None
+
+    mapped = simulate_enrichment("acct-42", "41240")
+    assert mapped["tenable"]["deviceLinked"] is True
+    assert mapped["tenable"]["assetId"] == "asset-41240"
+    assert isinstance(mapped["tenable"]["criticalCves"], int)
 
 
-def test_transform_and_load_builds_star_schema_and_playbook_dry_run(tmp_path, monkeypatch):
+def test_transform_and_load_is_idempotent_and_reconciles_device_by_incident(tmp_path):
     sample_csv = tmp_path / "sample.csv"
     with sample_csv.open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(
@@ -60,6 +68,7 @@ def test_transform_and_load_builds_star_schema_and_playbook_dry_run(tmp_path, mo
             ],
         )
         writer.writeheader()
+        # User alert with placeholder DeviceId 98799 on Incident 9001
         writer.writerow(
             {
                 "Id": "1",
@@ -72,35 +81,40 @@ def test_transform_and_load_builds_star_schema_and_playbook_dry_run(tmp_path, mo
                 "IncidentGrade": "TruePositive",
                 "EntityType": "User",
                 "EvidenceRole": "Impacted",
-                "DeviceId": "dev-77",
+                "DeviceId": PLACEHOLDER_DEVICE_ID,
                 "AccountObjectId": "acct-88",
                 "IpAddress": "203.0.113.5",
             }
         )
+        # Machine alert on the SAME Incident 9001 with real DeviceId 41240
         writer.writerow(
             {
                 "Id": "2",
                 "OrgId": "10",
-                "IncidentId": "9002",
+                "IncidentId": "9001",
                 "AlertId": "502",
-                "Timestamp": "2024-06-04T11:00:00Z",
-                "Category": "InitialAccess",
-                "MitreTechniques": "T1566",
-                "IncidentGrade": "FalsePositive",
-                "EntityType": "Ip",
-                "EvidenceRole": "Related",
-                "DeviceId": "",
+                "Timestamp": "2024-06-04T10:05:00Z",
+                "Category": "CredentialAccess",
+                "MitreTechniques": "T1078",
+                "IncidentGrade": "TruePositive",
+                "EntityType": "Machine",
+                "EvidenceRole": "Impacted",
+                "DeviceId": "41240",
                 "AccountObjectId": "",
-                "IpAddress": "198.51.100.9",
+                "IpAddress": "",
             }
         )
 
-    import etl
+    db_file = tmp_path / "test_secops.db"
+    mart_file = tmp_path / "test_mart.json"
 
-    monkeypatch.setattr(etl, "DB_PATH", tmp_path / "test_secops.db")
-    monkeypatch.setattr(etl, "MART_PATH", tmp_path / "test_mart.json")
+    meta1 = transform_and_load(sample_csv, db_path=db_file, mart_path=mart_file)
+    # Re-run to verify idempotent UPSERT (zero duplicates)
+    meta2 = transform_and_load(sample_csv, db_path=db_file, mart_path=mart_file)
 
-    meta = transform_and_load(sample_csv)
-    assert meta["rowsProcessed"] == 2
-    assert meta["distinctIncidents"] == 2
-    assert meta["playbookCandidatesFound"] == 1
+    assert meta1["rowsProcessed"] == 2
+    assert meta2["distinctIncidents"] == 1
+
+    mart_data = json.loads(mart_file.read_text(encoding="utf-8"))
+    assert mart_data["byGrade"]["All"]["alerts"] == 2
+    assert mart_data["playbookDryRunSamples"][0]["enrichment"]["tenable"]["assetId"] == "asset-41240"

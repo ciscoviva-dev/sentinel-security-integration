@@ -17,6 +17,9 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [420, 180],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
       "parameters": {
         "method": "POST",
         "url": "https://api.loganalytics.io/v1/workspaces/{{$env.SENTINEL_WORKSPACE_ID}}/query",
@@ -30,18 +33,21 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [420, 340],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
       "parameters": {
         "method": "GET",
         "url": "https://cloud.tenable.com/workbenches/vulnerabilities?date_range=7"
       }
     },
     {
-      "name": "Merge & Normalise Entities",
+      "name": "Reconcile Sentinel & Tenable Entities",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [680, 260],
       "parameters": {
-        "jsCode": "// Reconcile Sentinel incidents with Tenable asset CVEs before SQL MERGE\nreturn items;"
+        "jsCode": "// Normalise hostnames (lowercase, strip domain suffix) and join Sentinel incidents with Tenable asset CVEs\nconst sentinelRows = $items('Query Sentinel Log Analytics API');\nconst tenableRows = $items('Fetch Tenable Vulnerabilities');\n\nconst normaliseHost = (h) => (h || '').toLowerCase().split('.')[0].trim();\nconst cveByHost = new Map();\n\nfor (const item of tenableRows) {\n  const vulns = item.json.vulnerabilities || [];\n  for (const v of vulns) {\n    const host = normaliseHost(v.asset_hostname || v.hostname);\n    if (!host) continue;\n    const entry = cveByHost.get(host) || { criticalCves: 0, highCves: 0 };\n    if (v.severity >= 4) entry.criticalCves += 1;\n    else if (v.severity === 3) entry.highCves += 1;\n    cveByHost.set(host, entry);\n  }\n}\n\nconst output = [];\nfor (const item of sentinelRows) {\n  const table = (item.json.tables || [])[0];\n  if (!table) continue;\n  const cols = table.columns.map((c) => c.name);\n  for (const rawRow of table.rows || []) {\n    const row = Object.fromEntries(cols.map((c, idx) => [c, rawRow[idx]]));\n    const host = normaliseHost(row.HostName);\n    const enriched = host && cveByHost.has(host)\n      ? { deviceLinked: true, ...cveByHost.get(host) }\n      : { deviceLinked: false, criticalCves: null, highCves: null };\n    output.push({ json: { ...row, tenableEnrichment: enriched } });\n  }\n}\nreturn output;"
       }
     }
   ],
@@ -55,10 +61,10 @@
       ]
     },
     "Query Sentinel Log Analytics API": {
-      "main": [[{ "node": "Merge & Normalise Entities", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Reconcile Sentinel & Tenable Entities", "type": "main", "index": 0 }]]
     },
     "Fetch Tenable Vulnerabilities": {
-      "main": [[{ "node": "Merge & Normalise Entities", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Reconcile Sentinel & Tenable Entities", "type": "main", "index": 0 }]]
     }
   }
 }
